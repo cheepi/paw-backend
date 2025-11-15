@@ -13,12 +13,18 @@ function authenticate(allowedRoles = []) {
 			token = req.cookies[COOKIE_NAME] || null;
 		}
 		if (!token) return res.status(401).json({ message: "Unauthorized" });
-
 		try {
 			const decoded = jwt.verify(token, secret);
-			req.user = decoded;
-			if (allowedRoles.length && !allowedRoles.includes(decoded.role)) {
-				return res.status(403).json({ message: "Forbidden" });
+			const userRole = (decoded.role || "user").toString().toLowerCase();
+			req.user = {
+				id: decoded.id || decoded._id,
+				email: decoded.email,
+				role: userRole
+			}
+			
+			if (allowedRoles.length) {
+				if (!allowedRoles.map(r => r.toLowerCase()).includes(userRole)){
+					return res.status(403).json({ message: "Forbidden" });}
 			}
 			next();
 		} catch (err) {
@@ -43,7 +49,12 @@ const verifyToken = (req, res, next) => {
 
 	try {
 		const decoded = jwt.verify(token, secret);
-		req.user = decoded;
+		const userRole = (decoded.role || "user").toString().toLowerCase(); // ✅ Tambah ini
+		req.user = {
+			id: decoded.id || decoded._id,
+			email: decoded.email,
+			role: userRole
+		};
 		next();
 	} catch (err) {
 		return res.status(401).json({ message: "Invalid token" });

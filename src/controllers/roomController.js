@@ -1,19 +1,20 @@
+const mongoose = require("mongoose");
 const Room = require("../models/Room");
 const Booking = require("../models/Booking");
 const snap = require("../services/midtrans");
 const { isWeekend, parseISO, differenceInHours } = require("date-fns");
 const {
-	isWorkingDay,
-	isWithinOperatingHours,
-	calculateDurationHours,
-	validatePhoneNumber,
-	normalizePhoneNumber,
+    isWorkingDay,
+    isWithinOperatingHours,
+    calculateDurationHours,
+    validatePhoneNumber,
+    normalizePhoneNumber,
 } = require("../utils/dateUtils");
 const asyncHandler = require("express-async-handler");
 
 const timeToMinutes = (time) => {
-	const [h, m] = time.split(':').map(Number);
-	return h * 60 + m;
+    const [h, m] = time.split(':').map(Number);
+    return h * 60 + m;
 };
 
 exports.listRooms = asyncHandler(async (req, res) => {
@@ -61,40 +62,84 @@ exports.listRooms = asyncHandler(async (req, res) => {
 });
 
 exports.getRoom = asyncHandler(async (req, res) => {
-	if (!req.params.id || req.params.id === 'undefined') {
-		return res.status(400).json({ message: "Room ID is required" });
-	}
-	const room = await Room.findById(req.params.id);
-	if (!room) return res.status(404).json({ message: "Book not found" });
-	res.json(room);
+    if (!req.params.id || req.params.id === 'undefined') {
+        return res.status(400).json({ message: "Room ID is required" });
+    }
+    const room = await Room.findById(req.params.id);
+    if (!room) return res.status(404).json({ message: "Book not found" });
+    res.json(room);
 });
 
 exports.createRoom = asyncHandler(async (req, res) => {
-	const room = await Room.create(req.body);
-	res.status(201).json(room);
+    const room = await Room.create(req.body);
+    res.status(201).json(room);
 });
 
 exports.updateRoom = asyncHandler(async (req, res) => {
-	const room = await Room.findByIdAndUpdate(req.params.id, req.body, {
-		new: true,
-	});
-	res.json(room);
+    const room = await Room.findByIdAndUpdate(req.params.id, req.body, {
+        new: true,
+    });
+    res.json(room);
 });
 
 exports.getBookings = asyncHandler(async (req, res) => {
-    const { roomId, date } = req.query;
-    let filter = {};
 
-    if (req.user.role === 'admin') {
-        if (req.query.userId) filter.user = req.query.userId;
-    } else {
-        filter.user = req.user.id;
+    if (!req.user || !req.user.id) {
+        return res.status(401).json({ message: "Unauthorized"});
     }
 
-    if (roomId) filter.room = roomId;
+    const role = (req.user.role || "").toString().toLowerCase();
+    const { roomId, date, userId } = req.query; 
+    let filter = {};
+
+    let reqUserId;
+    try {
+        reqUserId = new mongoose.Types.ObjectId(req.user.id);
+    } catch (e) {
+        reqUserId = req.user.id;
+    }
+    
+    let queryUserId;
+    if (userId) {
+        try {
+            queryUserId = new mongoose.Types.ObjectId(userId);
+        } catch (e) {
+            return res.status(400).json({ message: "Invalid userId format in query" });
+        }
+    }
+
+
+    if (role === 'admin') {
+        if (queryUserId) { 
+            // Skenario 1: Admin mencari user tertentu (termasuk dirinya sendiri jika FE mengirim ID)
+            filter.user = queryUserId;
+        } else {
+            // Skenario 2: Admin mengakses endpoint TANPA query userId (Dashboard Override)
+            filter.user = reqUserId; 
+        }
+    } else {
+        // User Biasa: Selalu filter berdasarkan ID sendiri
+        filter.user = reqUserId;
+        
+        // Defensif: Tolak jika user biasa mencoba menyisipkan userId orang lain
+        if (queryUserId && queryUserId.toString() !== reqUserId.toString()) {
+            return res.status(403).json({ message: "Forbidden: cannot query other users' bookings" })
+        }
+    }
+
+    // Filter Room
+    if (roomId) {
+        try { filter.room = new mongoose.Types.ObjectId(roomId); }
+        catch (e) { return res.status(400).json({ message: "Invalid roomId format" }); }
+    }
+
+    // Filter Date
     if (date) {
         const d = parseISO(date);
-        filter.date = d;
+        if (!isNaN(d.getTime())) {
+            d.setUTCHours(0,0,0,0);
+            filter.date=d;
+        }
     }
 
     const bookings = await Booking.find(filter)
